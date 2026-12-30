@@ -2,6 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+use bevy::render::renderer::WgpuWrapper;
 use bevy::{
     asset::uuid_handle,
     camera::visibility::RenderLayers,
@@ -84,8 +86,19 @@ impl Material2d for VelloCanvasMaterial {
     }
 }
 
+/// Handle stored by [`VelloRenderer`].
+///
+/// Native and single-threaded wasm keep `Arc<Mutex<Renderer>>`. On wasm32 with
+/// atomics, wgpu objects are not `Send`; `WgpuWrapper` keeps the handle on the
+/// creating thread so Bevy `Resource` bounds hold without exposing the inner
+/// renderer across threads.
+#[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
+type SharedRenderer = Arc<Mutex<vello::Renderer>>;
+#[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+type SharedRenderer = WgpuWrapper<Arc<Mutex<vello::Renderer>>>;
+
 #[derive(Resource, Deref, DerefMut)]
-pub struct VelloRenderer(Arc<Mutex<vello::Renderer>>);
+pub struct VelloRenderer(SharedRenderer);
 
 impl VelloRenderer {
     pub fn try_new(
@@ -105,7 +118,11 @@ impl VelloRenderer {
         )
         .map(Mutex::new)
         .map(Arc::new)
-        .map(VelloRenderer)
+        .map(|handle| {
+            #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+            let handle = WgpuWrapper::new(handle);
+            VelloRenderer(handle)
+        })
     }
 }
 
